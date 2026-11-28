@@ -7,6 +7,19 @@ import unittest
 from hex_color import ColorError, format_hex_color, parse_hex_color
 
 
+class _LongColor(str):
+    """Reports length 7 while holding eight real characters."""
+
+    def __len__(self) -> int:
+        return 7
+
+    def __getitem__(self, item: object) -> str:
+        shown = "#123456"
+        if isinstance(item, slice):
+            return shown[item]
+        return shown[item]  # type: ignore[index]
+
+
 class _CountedInt(int):
     """An int subclass whose text form is not its numeric value."""
 
@@ -64,6 +77,19 @@ class ParseHexColorTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(ColorError):
                     parse_hex_color(text)
+
+    def test_string_subclass_cannot_hide_an_extra_character(self) -> None:
+        with self.assertRaises(ColorError):
+            parse_hex_color(_LongColor("#1234567"))
+        self.assertEqual(parse_hex_color(_LongColor("#123456")), (0x12, 0x34, 0x56))
+
+    def test_overlong_text_is_rejected_without_echoing_it(self) -> None:
+        text = "#" + "1" * 10000
+        with self.assertRaises(ColorError) as caught:
+            parse_hex_color(text)
+        message = str(caught.exception)
+        self.assertEqual(message, "invalid color")
+        self.assertNotIn("1111", message)
 
     def test_rejects_non_strings(self) -> None:
         for value in (None, 0xFFFFFF, b"#ffffff", 1.0):
