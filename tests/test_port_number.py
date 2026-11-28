@@ -7,6 +7,25 @@ import unittest
 from port_number import PortError, format_port, parse_port
 
 
+class _HugePort(str):
+    """A long port string whose text conversion must not run."""
+
+    def __len__(self) -> int:
+        return 1
+
+    def __str__(self) -> str:
+        raise AssertionError("copied")
+
+
+class _ClassTrap:
+    """Reading ``__class__`` is not part of the type check."""
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "__class__":
+            raise RuntimeError("class was read")
+        return object.__getattribute__(self, name)
+
+
 class _LyingPort(str):
     """Hides its real length and integer value."""
 
@@ -96,6 +115,15 @@ class ParsePortTests(unittest.TestCase):
         with self.assertRaises(PortError) as caught:
             parse_port(_LyingPort("1" * 20))
         self.assertEqual(str(caught.exception), "invalid port")
+
+    def test_overlong_subclass_is_rejected_without_copying(self) -> None:
+        with self.assertRaises(PortError) as caught:
+            parse_port(_HugePort("1" * 20))
+        self.assertEqual(str(caught.exception), "invalid port")
+
+    def test_type_check_does_not_read_class(self) -> None:
+        with self.assertRaises(TypeError):
+            parse_port(_ClassTrap())  # type: ignore[arg-type]
 
     def test_overlong_text_uses_a_fixed_message(self) -> None:
         text = "1" * 10000

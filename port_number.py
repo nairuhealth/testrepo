@@ -2,11 +2,13 @@
 
 A port is an integer from 0 through 65535. :func:`parse_port` accepts
 the canonical decimal text of one of those integers: ``0``, or one to
-five ASCII digits that do not start with ``0``. A ``str`` subclass is
-copied to a plain ``str`` first, so a custom length or integer
-conversion cannot change the result. Nothing is stripped or ignored.
-Text longer than five characters raises ``PortError`` with the
-message ``invalid port`` and is not included in the error.
+five ASCII digits that do not start with ``0``. The length is read
+from the string data, not from a custom ``__len__``. A ``str``
+subclass is copied to a plain ``str`` only when that length is at
+most five characters, so a custom integer conversion cannot change
+the result. Nothing is stripped or ignored. Longer text raises
+``PortError`` with the message ``invalid port`` and is not copied
+into the error.
 :func:`format_port` writes that same text from a plain ``int``.
 ``bool`` and every other ``int`` subclass are rejected.
 """
@@ -44,11 +46,11 @@ def parse_port(value: str) -> int:
         PortError: ``value`` is not canonical decimal text, or its
             value is greater than 65535.
     """
-    if not isinstance(value, str):
+    if not issubclass(type(value), str):
         raise TypeError(f"port must be a string, got {type(value).__name__}")
-    text = value if type(value) is str else str.__str__(value)
-    if len(text) > 5:
+    if str.__len__(value) > 5:
         raise PortError("invalid port")
+    text = value if type(value) is str else str.__str__(value)
     if (
         not text
         or any(char not in _DIGITS for char in text)
