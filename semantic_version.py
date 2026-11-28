@@ -14,16 +14,19 @@ have the same precedence and are still unequal. Ordering operators
 are not defined, because those two relations are different.
 
 Numeric identifiers are unbounded non-negative integers and cannot
-have a leading zero. ``0`` is valid. A prerelease identifier may be a
-single hyphen. The hyphen that introduces the prerelease is separate
-from that identifier, so ``1.0.0--`` has the identifier ``-`` and
-``1.0.0-.alpha`` is invalid because its first identifier is empty.
-Build identifiers keep leading zeros, so ``1.0.0+01`` is not the same
-value as ``1.0.0+1``.
+have a leading zero. ``0`` is valid. Parsing and formatting convert
+those integers in chunks, so a number with more digits than Python's
+decimal conversion limit still parses, compares, and formats. A
+prerelease identifier may be a single hyphen. The hyphen that
+introduces the prerelease is separate from that identifier, so
+``1.0.0--`` has the identifier ``-`` and ``1.0.0-.alpha`` is invalid
+because its first identifier is empty. Build identifiers keep leading
+zeros, so ``1.0.0+01`` is not the same value as ``1.0.0+1``.
 """
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Final
 
@@ -91,9 +94,15 @@ class Version:
 
     def __str__(self) -> str:
         """Return the canonical SemVer text for this version."""
-        text = f"{self.major}.{self.minor}.{self.patch}"
+        text = ".".join(
+            _decimal_from_int(part) for part in (self.major, self.minor, self.patch)
+        )
         if self.prerelease:
-            text += "-" + ".".join(str(part) for part in self.prerelease)
+            rendered = [
+                _decimal_from_int(part) if isinstance(part, int) else part
+                for part in self.prerelease
+            ]
+            text += "-" + ".".join(rendered)
         if self.build:
             text += "+" + ".".join(self.build)
         return text
@@ -215,7 +224,7 @@ def _normalize_prerelease_item(item: object) -> int | str:
             raise VersionError("prerelease number must be non-negative")
         return item
     if _is_numeric_identifier(item):
-        return int(item)
+        return _int_from_decimal(item)
     if _is_alphanumeric_identifier(item):
         return item
     raise VersionError(f"invalid prerelease identifier: {item!r}")
@@ -251,6 +260,66 @@ def _invalid(value: str) -> VersionError:
     return VersionError(f"invalid version: {value!r}")
 
 
+def _decimal_chunk_size() -> int:
+    """Return how many decimal digits ``int()`` and ``str()`` will accept.
+
+    CPython raises ``ValueError`` when a decimal conversion has more
+    digits than ``sys.get_int_max_str_digits()``. The default limit is
+    4300. A limit of zero means unlimited. Callers convert in smaller
+    chunks and do not change the process-wide limit.
+    """
+    limit = sys.get_int_max_str_digits()
+    if limit == 0:
+        return 4000
+    return max(1, limit - 1)
+
+
+def _int_from_decimal(digits: str) -> int:
+    """Return the integer value of a string of ASCII digits.
+
+    ``digits`` has no leading zero unless it is ``"0"``. The conversion
+    is split into chunks so a long SemVer number does not raise
+    ``ValueError`` from the decimal digit limit.
+    """
+    if digits == "0":
+        return 0
+    chunk = _decimal_chunk_size()
+    value = 0
+    try:
+        for start in range(0, len(digits), chunk):
+            part = digits[start : start + chunk]
+            value = value * (10 ** len(part)) + int(part)
+    except ValueError as exc:
+        raise VersionError("version number is not a valid decimal integer") from exc
+    return value
+
+
+def _decimal_from_int(value: int) -> str:
+    """Return the decimal digits of a non-negative integer.
+
+    Formatting is split into the same chunks as :func:`_int_from_decimal`,
+    so ``str(Version(...))`` does not raise ``ValueError`` for a long
+    major, minor, patch, or numeric prerelease identifier.
+    """
+    if value < 0:
+        raise VersionError("version number must be non-negative")
+    if value == 0:
+        return "0"
+    chunk = _decimal_chunk_size()
+    base = 10 ** chunk
+    parts: list[str] = []
+    try:
+        while value:
+            value, remainder = divmod(value, base)
+            text = str(remainder)
+            if value:
+                text = text.zfill(chunk)
+            parts.append(text)
+    except ValueError as exc:
+        raise VersionError("version number is not a valid decimal integer") from exc
+    return "".join(reversed(parts))
+
+
 def _read_numeric(text: str, index: int) -> tuple[int, int]:
     if index >= len(text) or text[index] not in _DIGITS:
         raise _invalid(text)
@@ -260,7 +329,7 @@ def _read_numeric(text: str, index: int) -> tuple[int, int]:
     length = len(text)
     while index < length and text[index] in _DIGITS:
         index += 1
-    return int(text[start:index]), index
+    return _int_from_decimal(text[start:index]), index
 
 
 def _require_dot(text: str, index: int) -> int:
@@ -303,7 +372,7 @@ def _read_build(text: str, index: int) -> tuple[tuple[str, ...], int]:
 
 def _classify_prerelease(token: str, original: str) -> int | str:
     if _is_numeric_identifier(token):
-        return int(token)
+        return _int_from_decimal(token)
     if _is_alphanumeric_identifier(token):
         return token
     raise _invalid(original)

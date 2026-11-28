@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
 
 from semantic_version import Version, VersionError, compare_precedence, parse_version
@@ -44,6 +45,46 @@ class ParseVersionTests(unittest.TestCase):
                 self.assertEqual(parsed, expected)
                 self.assertEqual(str(parsed), text)
                 self.assertEqual(parse_version(str(parsed)), parsed)
+
+    def test_numbers_longer_than_the_builtin_decimal_limit(self) -> None:
+        limit = sys.get_int_max_str_digits()
+        width = 5000 if limit == 0 else limit + 1
+        smaller = "1" + "0" * (width - 1)
+        larger = "9" * width
+        if limit != 0:
+            with self.assertRaises(ValueError):
+                int(larger)
+
+        low = parse_version(f"{smaller}.0.0")
+        high = parse_version(f"{larger}.0.0")
+        self.assertEqual(str(low), f"{smaller}.0.0")
+        self.assertEqual(str(high), f"{larger}.0.0")
+        self.assertEqual(compare_precedence(low, high), -1)
+        self.assertEqual(str(Version(high.major, 0, 0)), f"{larger}.0.0")
+
+        pre_low = parse_version(f"1.0.0-{smaller}")
+        pre_high = parse_version(f"1.0.0-{larger}")
+        self.assertEqual(pre_low.prerelease, (low.major,))
+        self.assertEqual(pre_high.prerelease, (high.major,))
+        self.assertEqual(str(pre_high), f"1.0.0-{larger}")
+        self.assertEqual(compare_precedence(pre_low, pre_high), -1)
+        self.assertEqual(
+            str(Version(1, 0, 0, prerelease=(high.major,))),
+            f"1.0.0-{larger}",
+        )
+        self.assertEqual(
+            compare_precedence(pre_high, parse_version("1.0.0")),
+            -1,
+        )
+
+    def test_a_long_leading_zero_is_invalid_not_a_conversion_error(self) -> None:
+        limit = sys.get_int_max_str_digits()
+        width = 5000 if limit == 0 else limit + 1
+        text = "0" + "1" * (width - 1) + ".0.0"
+        with self.assertRaises(VersionError):
+            parse_version(text)
+        with self.assertRaises(VersionError):
+            parse_version("1.0.0-" + "0" + "1" * (width - 1))
 
     def test_numeric_core_is_not_truncated(self) -> None:
         major = "9" * 40
