@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 
 from semantic_version import Version, VersionError, compare_precedence, parse_version
@@ -84,6 +85,31 @@ class ParseVersionTests(unittest.TestCase):
         self.assertIn(f"patch={smaller}", repr(wide))
         self.assertIn(larger, "%r" % (high,))
         self.assertIn(larger, "%r" % (pre_high,))
+
+    def test_invalid_long_numeric_text_is_rejected_without_conversion(self) -> None:
+        limit = sys.get_int_max_str_digits()
+        width = 20000 if limit == 0 else limit + 5000
+        digits = "9" * width
+        samples = (
+            digits,
+            digits + "x",
+            f"1.2.{digits}!",
+            f"1.0.0-{digits}!",
+        )
+        started = time.perf_counter()
+        for text in samples:
+            with self.subTest(text=text[:12]):
+                with self.assertRaises(VersionError):
+                    parse_version(text)
+        self.assertLess(time.perf_counter() - started, 1.0)
+
+    def test_small_versions_use_ordinary_decimal_text(self) -> None:
+        version = Version(1, 2, 3)
+        self.assertEqual(str(version), "1.2.3")
+        self.assertEqual(
+            repr(version),
+            "Version(major=1, minor=2, patch=3, prerelease=(), build=())",
+        )
 
     def test_a_long_leading_zero_is_invalid_not_a_conversion_error(self) -> None:
         limit = sys.get_int_max_str_digits()

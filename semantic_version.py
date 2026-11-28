@@ -157,23 +157,31 @@ def parse_version(value: str) -> Version:
         raise VersionError("version is empty")
 
     index = 0
-    major, index = _read_numeric(value, index)
+    major, index = _read_numeric_text(value, index)
     index = _require_dot(value, index)
-    minor, index = _read_numeric(value, index)
+    minor, index = _read_numeric_text(value, index)
     index = _require_dot(value, index)
-    patch, index = _read_numeric(value, index)
+    patch, index = _read_numeric_text(value, index)
 
-    prerelease: tuple[int | str, ...] = ()
+    prerelease_text: tuple[str, ...] = ()
     build: tuple[str, ...] = ()
     if index < len(value) and value[index] == "-":
         index += 1
-        prerelease, index = _read_prerelease(value, index)
+        prerelease_text, index = _read_prerelease_text(value, index)
     if index < len(value) and value[index] == "+":
         index += 1
         build, index = _read_build(value, index)
     if index != len(value):
         raise _invalid(value)
-    return Version(major, minor, patch, prerelease, build)
+    # The grammar is valid. Numeric conversion happens only now, so a
+    # long digit run followed by an invalid character is rejected first.
+    return Version(
+        _int_from_decimal(major),
+        _int_from_decimal(minor),
+        _int_from_decimal(patch),
+        tuple(_prerelease_value(token) for token in prerelease_text),
+        build,
+    )
 
 
 def compare_precedence(left: Version, right: Version) -> int:
@@ -300,76 +308,86 @@ def _invalid(value: str) -> VersionError:
     return VersionError(f"invalid version: {value!r}")
 
 
-def _decimal_chunk_size() -> int:
-    """Return how many decimal digits ``int()`` and ``str()`` will accept.
-
-    CPython raises ``ValueError`` when a decimal conversion has more
-    digits than ``sys.get_int_max_str_digits()``. The default limit is
-    4300. A limit of zero means unlimited. Callers convert in smaller
-    chunks and do not change the process-wide limit.
-    """
-    limit = sys.get_int_max_str_digits()
-    if limit == 0:
-        return 4000
-    return max(1, limit - 1)
-
-
 def _int_from_decimal(digits: str) -> int:
     """Return the integer value of a string of ASCII digits.
 
-    ``digits`` has no leading zero unless it is ``"0"``. The conversion
-    is split into chunks so a long SemVer number does not raise
-    ``ValueError`` from the decimal digit limit.
+    ``digits`` has no leading zero unless it is ``"0"``. A value inside
+    the interpreter's decimal limit uses ``int``. A longer value is
+    converted in smaller chunks so parsing does not raise ``ValueError``
+    or change that limit.
     """
     if digits == "0":
         return 0
-    chunk = _decimal_chunk_size()
+    limit = sys.get_int_max_str_digits()
+    if limit == 0 or len(digits) <= limit:
+        return int(digits)
     value = 0
-    try:
-        for start in range(0, len(digits), chunk):
-            part = digits[start : start + chunk]
-            value = value * (10 ** len(part)) + int(part)
-    except ValueError as exc:
-        raise VersionError("version number is not a valid decimal integer") from exc
+    chunk = max(1, limit - 1)
+    for start in range(0, len(digits), chunk):
+        part = digits[start : start + chunk]
+        value = value * (10 ** len(part)) + int(part)
     return value
 
 
 def _decimal_from_int(value: int) -> str:
     """Return the decimal digits of a non-negative integer.
 
-    Formatting is split into the same chunks as :func:`_int_from_decimal`,
-    so ``str(Version(...))`` does not raise ``ValueError`` for a long
-    major, minor, patch, or numeric prerelease identifier.
+    Values inside the interpreter's decimal limit use ``str``. Longer
+    values are formatted in chunks, so ``str(version)`` and
+    ``repr(version)`` do not raise ``ValueError`` for a long major,
+    minor, patch, or numeric prerelease identifier.
     """
     if value < 0:
         raise VersionError("version number must be non-negative")
     if value == 0:
         return "0"
-    chunk = _decimal_chunk_size()
+    if _builtin_decimal_fits(value):
+        try:
+            return str(value)
+        except ValueError:
+            pass
+    return _decimal_from_int_chunks(value)
+
+
+def _builtin_decimal_fits(value: int) -> bool:
+    """Return True when ``str(value)`` should be within the digit limit.
+
+    ``log10(2)`` is less than 30103/100000, so the estimate is not
+    smaller than the real number of digits. A small integer therefore
+    uses builtin formatting instead of a multi-thousand-digit divisor.
+    """
+    limit = sys.get_int_max_str_digits()
+    if limit == 0:
+        return True
+    estimated = (value.bit_length() * 30103) // 100000 + 1
+    return estimated <= limit
+
+
+def _decimal_from_int_chunks(value: int) -> str:
+    limit = sys.get_int_max_str_digits()
+    chunk = 4000 if limit == 0 else max(1, limit - 1)
     base = 10 ** chunk
     parts: list[str] = []
-    try:
-        while value:
-            value, remainder = divmod(value, base)
-            text = str(remainder)
-            if value:
-                text = text.zfill(chunk)
-            parts.append(text)
-    except ValueError as exc:
-        raise VersionError("version number is not a valid decimal integer") from exc
+    while value:
+        value, remainder = divmod(value, base)
+        text = str(remainder)
+        if value:
+            text = text.zfill(chunk)
+        parts.append(text)
     return "".join(reversed(parts))
 
 
-def _read_numeric(text: str, index: int) -> tuple[int, int]:
+def _read_numeric_text(text: str, index: int) -> tuple[str, int]:
+    """Return the next numeric identifier without converting it."""
     if index >= len(text) or text[index] not in _DIGITS:
         raise _invalid(text)
     if text[index] == "0":
-        return 0, index + 1
+        return "0", index + 1
     start = index
     length = len(text)
     while index < length and text[index] in _DIGITS:
         index += 1
-    return _int_from_decimal(text[start:index]), index
+    return text[start:index], index
 
 
 def _require_dot(text: str, index: int) -> int:
@@ -388,14 +406,17 @@ def _read_identifier(text: str, index: int) -> tuple[str, int]:
     return text[start:index], index
 
 
-def _read_prerelease(text: str, index: int) -> tuple[tuple[int | str, ...], int]:
-    items: list[int | str] = []
+def _read_prerelease_text(text: str, index: int) -> tuple[tuple[str, ...], int]:
+    """Return prerelease identifier text without converting numbers."""
+    items: list[str] = []
     token, index = _read_identifier(text, index)
-    items.append(_classify_prerelease(token, text))
+    _require_prerelease_token(token, text)
+    items.append(token)
     while index < len(text) and text[index] == ".":
         index += 1
         token, index = _read_identifier(text, index)
-        items.append(_classify_prerelease(token, text))
+        _require_prerelease_token(token, text)
+        items.append(token)
     return tuple(items), index
 
 
@@ -410,9 +431,13 @@ def _read_build(text: str, index: int) -> tuple[tuple[str, ...], int]:
     return tuple(items), index
 
 
-def _classify_prerelease(token: str, original: str) -> int | str:
+def _require_prerelease_token(token: str, original: str) -> None:
+    if _is_numeric_identifier(token) or _is_alphanumeric_identifier(token):
+        return
+    raise _invalid(original)
+
+
+def _prerelease_value(token: str) -> int | str:
     if _is_numeric_identifier(token):
         return _int_from_decimal(token)
-    if _is_alphanumeric_identifier(token):
-        return token
-    raise _invalid(original)
+    return token
