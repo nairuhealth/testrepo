@@ -47,7 +47,7 @@ def parse_port(value: str) -> int:
             value is greater than 65535.
     """
     if not issubclass(type(value), str):
-        raise TypeError(f"port must be a string, got {type(value).__name__}")
+        raise TypeError("port must be a string")
     if str.__len__(value) > 5:
         raise PortError("invalid port")
     text = value if type(value) is str else str.__str__(value)
@@ -77,7 +77,7 @@ def format_port(port: int) -> str:
         PortError: ``port`` is outside 0 through 65535.
     """
     if type(port) is not int:
-        raise TypeError(f"port must be an int, got {type(port).__name__}")
+        raise TypeError("port must be an int")
     if port < 0 or port > _MAX_PORT:
         raise PortError("port must be from 0 through 65535")
     return str(port)

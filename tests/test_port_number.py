@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tracemalloc
 import unittest
 
 from port_number import PortError, format_port, parse_port
@@ -15,6 +16,19 @@ class _HugePort(str):
 
     def __str__(self) -> str:
         raise AssertionError("copied")
+
+
+class _NameMeta(type):
+    """Raises when the class name is read."""
+
+    def __getattribute__(cls, name: str) -> object:
+        if name == "__name__":
+            raise RuntimeError("name was read")
+        return super().__getattribute__(name)
+
+
+class _NamedOdd(metaclass=_NameMeta):
+    """A non-string whose type name cannot be read."""
 
 
 class _ClassTrap:
@@ -117,13 +131,27 @@ class ParsePortTests(unittest.TestCase):
         self.assertEqual(str(caught.exception), "invalid port")
 
     def test_overlong_subclass_is_rejected_without_copying(self) -> None:
-        with self.assertRaises(PortError) as caught:
-            parse_port(_HugePort("1" * 20))
+        value = _HugePort("1" * 200_000)
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        try:
+            with self.assertRaises(PortError) as caught:
+                parse_port(value)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
         self.assertEqual(str(caught.exception), "invalid port")
+        self.assertLess(peak, 50_000)
 
     def test_type_check_does_not_read_class(self) -> None:
         with self.assertRaises(TypeError):
             parse_port(_ClassTrap())  # type: ignore[arg-type]
+
+    def test_type_error_does_not_read_the_type_name(self) -> None:
+        with self.assertRaises(TypeError):
+            parse_port(_NamedOdd())  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            format_port(_NamedOdd())  # type: ignore[arg-type]
 
     def test_overlong_text_uses_a_fixed_message(self) -> None:
         text = "1" * 10000
