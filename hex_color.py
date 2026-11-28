@@ -54,7 +54,7 @@ def parse_hex_color(value: str) -> tuple[int, int, int]:
         raise TypeError("color must be a string")
     if str.__len__(value) > 7:
         raise ColorError("invalid color")
-    text = value if type(value) is str else str.__str__(value)
+    text = _plain_text(value)
     if len(text) != 7 or text[0] != "#" or any(char not in _HEX for char in text[1:]):
         raise ColorError(f"invalid color: {text!r}")
     return (
@@ -85,6 +85,13 @@ def format_hex_color(red: int, green: int, blue: int) -> str:
         _channel(blue, "blue"),
     )
     return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def _plain_text(value: str) -> str:
+    """Return the stored characters of ``value`` as a plain ``str``."""
+    if type(value) is str:
+        return value
+    return str.__str__(value)
 
 
 def _channel(value: object, label: str) -> int:

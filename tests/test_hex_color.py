@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+import hex_color
 from hex_color import ColorError, format_hex_color, parse_hex_color
 
 
@@ -99,6 +100,27 @@ class ParseHexColorTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(ColorError):
                     parse_hex_color(text)
+
+    def test_overlong_subclass_is_rejected_before_normalization(self) -> None:
+        calls = 0
+        real = hex_color._plain_text
+
+        def spy(value: str) -> str:
+            nonlocal calls
+            calls += 1
+            return real(value)
+
+        hex_color._plain_text = spy
+        try:
+            with self.assertRaises(ColorError):
+                parse_hex_color(_LongColor("#" + "1" * 20))
+            self.assertEqual(
+                parse_hex_color(_LongColor("#123456")),
+                (0x12, 0x34, 0x56),
+            )
+        finally:
+            hex_color._plain_text = real
+        self.assertEqual(calls, 1)
 
     def test_string_subclass_cannot_hide_an_extra_character(self) -> None:
         with self.assertRaises(ColorError):
