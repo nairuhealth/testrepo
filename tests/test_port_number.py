@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+import port_number
 from port_number import PortError, format_port, parse_port
 
 
@@ -111,6 +112,24 @@ class ParsePortTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaisesRegex(PortError, "invalid port"):
                     parse_port(text)
+
+    def test_overlong_subclass_is_rejected_before_normalization(self) -> None:
+        calls = 0
+        real = port_number._plain_text
+
+        def spy(value: str) -> str:
+            nonlocal calls
+            calls += 1
+            return real(value)
+
+        port_number._plain_text = spy
+        try:
+            with self.assertRaises(PortError):
+                parse_port(_LyingPort("1" * 20))
+            self.assertEqual(parse_port(_LyingPort("80")), 80)
+        finally:
+            port_number._plain_text = real
+        self.assertEqual(calls, 1)
 
     def test_string_subclass_uses_its_real_digits(self) -> None:
         self.assertEqual(parse_port(_LyingPort("80")), 80)

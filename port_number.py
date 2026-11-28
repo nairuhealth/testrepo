@@ -50,7 +50,7 @@ def parse_port(value: str) -> int:
         raise TypeError("port must be a string")
     if str.__len__(value) > 5:
         raise PortError("invalid port")
-    text = value if type(value) is str else str.__str__(value)
+    text = _plain_text(value)
     if (
         not text
         or any(char not in _DIGITS for char in text)
@@ -61,6 +61,13 @@ def parse_port(value: str) -> int:
     if number > _MAX_PORT:
         raise PortError("port must be from 0 through 65535")
     return number
+
+
+def _plain_text(value: str) -> str:
+    """Return the stored characters of ``value`` as a plain ``str``."""
+    if type(value) is str:
+        return value
+    return str.__str__(value)
 
 
 def format_port(port: int) -> str:
