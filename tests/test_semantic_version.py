@@ -1,0 +1,281 @@
+"""Unit tests for Semantic Versioning 2.0.0 parsing and precedence."""
+
+from __future__ import annotations
+
+import unittest
+
+from semantic_version import Version, VersionError, compare_precedence, parse_version
+
+
+class ParseVersionTests(unittest.TestCase):
+    def test_accepts_spec_examples(self) -> None:
+        cases = (
+            ("0.0.0", Version(0, 0, 0)),
+            ("1.2.3", Version(1, 2, 3)),
+            ("1.0.0-alpha", Version(1, 0, 0, ("alpha",))),
+            ("1.0.0-alpha.1", Version(1, 0, 0, ("alpha", 1))),
+            ("1.0.0-0.3.7", Version(1, 0, 0, (0, 3, 7))),
+            ("1.0.0-x.7.z.92", Version(1, 0, 0, ("x", 7, "z", 92))),
+            ("1.0.0-alpha+001", Version(1, 0, 0, ("alpha",), ("001",))),
+            (
+                "1.0.0+20130313144700",
+                Version(1, 0, 0, (), ("20130313144700",)),
+            ),
+            (
+                "1.0.0-beta+exp.sha.5114f85",
+                Version(1, 0, 0, ("beta",), ("exp", "sha", "5114f85")),
+            ),
+            (
+                "1.0.0+21AF26D3----117B344092BD",
+                Version(1, 0, 0, (), ("21AF26D3----117B344092BD",)),
+            ),
+            ("1.0.0--", Version(1, 0, 0, ("-",))),
+            ("1.0.0--.alpha", Version(1, 0, 0, ("-", "alpha"))),
+            ("1.0.0--alpha", Version(1, 0, 0, ("-alpha",))),
+            ("1.0.0+-", Version(1, 0, 0, (), ("-",))),
+            ("1.0.0--+build", Version(1, 0, 0, ("-",), ("build",))),
+            ("1.0.0-0a", Version(1, 0, 0, ("0a",))),
+            ("1.0.0-alpha-1", Version(1, 0, 0, ("alpha-1",))),
+            ("1.0.0+build-1", Version(1, 0, 0, (), ("build-1",))),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                parsed = parse_version(text)
+                self.assertEqual(parsed, expected)
+                self.assertEqual(str(parsed), text)
+                self.assertEqual(parse_version(str(parsed)), parsed)
+
+    def test_numeric_core_is_not_truncated(self) -> None:
+        major = "9" * 40
+        text = f"{major}.1.2"
+        parsed = parse_version(text)
+        self.assertEqual(parsed.major, int(major))
+        self.assertEqual(parsed.minor, 1)
+        self.assertEqual(parsed.patch, 2)
+        self.assertEqual(str(parsed), text)
+
+    def test_build_preserves_case_and_leading_zeros(self) -> None:
+        parsed = parse_version("1.2.3+SHA.01")
+        self.assertEqual(parsed.build, ("SHA", "01"))
+        self.assertEqual(str(parsed), "1.2.3+SHA.01")
+        self.assertNotEqual(parsed, parse_version("1.2.3+sha.01"))
+        self.assertNotEqual(parsed, parse_version("1.2.3+SHA.1"))
+
+    def test_string_prerelease_number_is_stored_as_int(self) -> None:
+        version = Version(1, 0, 0, prerelease=["alpha", "1", "0"])
+        self.assertEqual(version.prerelease, ("alpha", 1, 0))
+        self.assertEqual(str(version), "1.0.0-alpha.1.0")
+
+    def test_constructor_copies_lists(self) -> None:
+        prerelease = ["alpha", "1"]
+        build = ["build", "01"]
+        version = Version(1, 0, 0, prerelease=prerelease, build=build)
+        prerelease.append("later")
+        build.append("later")
+        self.assertEqual(version.prerelease, ("alpha", 1))
+        self.assertEqual(version.build, ("build", "01"))
+
+    def test_rejects_empty_partial_and_non_semver_text(self) -> None:
+        rejected = (
+            "   ",
+            "\n1.0.0",
+            "1.0.0\n",
+            "1.0.0 ",
+            "\u00a01.0.0",
+            "1.0.0\u00a0",
+            "v1.0.0",
+            "V1.2.3",
+            "1",
+            "1.0",
+            "1.0.0.0",
+            "01.0.0",
+            "1.01.0",
+            "1.0.01",
+            "1.0.0-01",
+            "1.0.0-",
+            "1.0.0+",
+            "1.0.0-.alpha",
+            "1.0.0-+",
+            "1.0.0-+build",
+            "1.0.0-+ ",
+            "1.0.0-alpha.",
+            "1.0.0+build.",
+            "1.0.0-alpha..1",
+            "1.0.0+..",
+            "+1.0.0",
+            "-1.0.0",
+            "1.0.0-al pha",
+            "1.0.0-alpha_1",
+            "1.0.0a1",
+            "1.0.0.dev1",
+            "1!1.0.0",
+            "*",
+            "1.x.0",
+            "１.0.0",
+            "1.0.0-α",
+            "1.0.0-alpha\u200b",
+            "1.0.0\u2010alpha",  # U+2010 hyphen, not ASCII "-"
+        )
+        for text in rejected:
+            with self.subTest(text=text):
+                with self.assertRaises(VersionError):
+                    parse_version(text)
+
+    def test_empty_string_is_distinct_from_malformed_text(self) -> None:
+        with self.assertRaisesRegex(VersionError, "empty"):
+            parse_version("")
+        with self.assertRaisesRegex(VersionError, "invalid"):
+            parse_version("1.0")
+
+    def test_rejects_non_strings(self) -> None:
+        for value in (None, 1, b"1.0.0", 1.0):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError):
+                    parse_version(value)  # type: ignore[arg-type]
+
+
+class VersionConstructorTests(unittest.TestCase):
+    def test_rejects_booleans_and_negative_counts(self) -> None:
+        with self.assertRaises(TypeError):
+            Version(True, 0, 0)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            Version(0, False, 0)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            Version(0, 0, True)  # type: ignore[arg-type]
+        for args in ((-1, 0, 0), (0, -1, 0), (0, 0, -1)):
+            with self.subTest(args=args):
+                with self.assertRaises(VersionError):
+                    Version(*args)
+
+    def test_rejects_bad_prerelease_and_build_identifiers(self) -> None:
+        invalid = (
+            {"prerelease": ("01",)},
+            {"prerelease": ("",)},
+            {"prerelease": ("a.b",)},
+            {"prerelease": ("α",)},
+            {"prerelease": (-1,)},
+            {"prerelease": (True,)},
+            {"prerelease": "alpha"},
+            {"build": ("",)},
+            {"build": ("a.b",)},
+            {"build": (1,)},
+            {"build": (True,)},
+            {"build": "build"},
+        )
+        for kwargs in invalid:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises((TypeError, VersionError)):
+                    Version(1, 0, 0, **kwargs)  # type: ignore[arg-type]
+
+    def test_negative_prerelease_number_names_the_problem(self) -> None:
+        with self.assertRaisesRegex(VersionError, "non-negative"):
+            Version(1, 0, 0, prerelease=(-1,))
+        with self.assertRaises(TypeError):
+            Version(1, 0, 0, prerelease=(True,))
+
+
+class PrecedenceTests(unittest.TestCase):
+    def test_spec_order(self) -> None:
+        ordered = (
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        )
+        self._assert_total_order(ordered)
+
+    def test_core_numbers_compare_numerically(self) -> None:
+        self._assert_total_order(
+            (
+                "1.0.0-rc.1",
+                "1.0.0",
+                "1.0.1",
+                "1.0.9",
+                "1.0.10",
+                "1.1.0",
+                "1.9.9",
+                "2.0.0-0",
+                "2.0.0",
+                "10.0.0",
+            )
+        )
+
+    def test_numeric_identifiers_precede_alphanumeric_ones(self) -> None:
+        self._assert_total_order(("1.0.0-1", "1.0.0--", "1.0.0-0a", "1.0.0-a"))
+        self.assertEqual(
+            compare_precedence(parse_version("1.0.0-0"), parse_version("1.0.0-0a")),
+            -1,
+        )
+
+    def test_ascii_sort_order_is_case_sensitive(self) -> None:
+        self._assert_total_order(
+            ("1.0.0-A", "1.0.0-Z", "1.0.0-a", "1.0.0-alpha", "1.0.0-z")
+        )
+
+    def test_build_metadata_does_not_change_precedence(self) -> None:
+        left = parse_version("1.0.0-alpha+001")
+        right = parse_version("1.0.0-alpha+002")
+        plain = parse_version("1.0.0-alpha")
+        other_build = parse_version("1.0.0+zzz")
+        plain_release = parse_version("1.0.0")
+        self.assertEqual(compare_precedence(left, right), 0)
+        self.assertEqual(compare_precedence(left, plain), 0)
+        self.assertEqual(compare_precedence(other_build, plain_release), 0)
+        self.assertNotEqual(left, right)
+        self.assertNotEqual(left, plain)
+        self.assertNotEqual(other_build, plain_release)
+        self.assertEqual(left, parse_version("1.0.0-alpha+001"))
+
+    def test_result_is_a_sign_not_a_distance(self) -> None:
+        self.assertEqual(
+            compare_precedence(parse_version("3.0.0"), parse_version("1.0.0")),
+            1,
+        )
+        self.assertEqual(
+            compare_precedence(parse_version("1.0.0"), parse_version("3.0.0")),
+            -1,
+        )
+
+    def test_same_object_has_equal_precedence(self) -> None:
+        version = parse_version("1.2.3-rc.1+build")
+        self.assertEqual(compare_precedence(version, version), 0)
+
+    def test_rejects_non_versions(self) -> None:
+        version = parse_version("1.2.3")
+        for args in (("1.2.3", version), (version, "1.2.3"), (None, None)):
+            with self.subTest(args=args):
+                with self.assertRaises(TypeError):
+                    compare_precedence(args[0], args[1])  # type: ignore[arg-type]
+
+    def test_equal_versions_are_interchangeable_as_dict_keys(self) -> None:
+        versions = {
+            parse_version("1.0.0+a"),
+            parse_version("1.0.0+b"),
+            parse_version("1.0.0+a"),
+        }
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(
+            {parse_version("1.0.0-alpha"): "unstable"}[Version(1, 0, 0, ("alpha",))],
+            "unstable",
+        )
+
+    def _assert_total_order(self, texts: tuple[str, ...]) -> None:
+        versions = [parse_version(text) for text in texts]
+        for left_index, left in enumerate(versions):
+            for right_index, right in enumerate(versions):
+                if left_index == right_index:
+                    expected = 0
+                elif left_index < right_index:
+                    expected = -1
+                else:
+                    expected = 1
+                with self.subTest(left=texts[left_index], right=texts[right_index]):
+                    self.assertEqual(compare_precedence(left, right), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

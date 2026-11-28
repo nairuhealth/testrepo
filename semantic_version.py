@@ -1,0 +1,309 @@
+"""Parse and compare Semantic Versioning 2.0.0 versions.
+
+:func:`parse_version` accepts a version string with a major, minor,
+and patch, an optional prerelease, and optional build metadata, for
+example ``1.2.3``, ``1.2.3-alpha.1``, and ``1.0.0+20130313144700``.
+The grammar is Semantic Versioning 2.0.0 and nothing else: a leading
+``v``, surrounding whitespace, and PEP 440 forms such as ``1.0.0a1``
+or ``1!1.0.0`` are rejected.
+
+:func:`compare_precedence` orders versions by SemVer precedence.
+Build metadata does not affect precedence. :class:`Version` equality
+includes build metadata, so two versions that differ only by build
+have the same precedence and are still unequal. Ordering operators
+are not defined, because those two relations are different.
+
+Numeric identifiers are unbounded non-negative integers and cannot
+have a leading zero. ``0`` is valid. A prerelease identifier may be a
+single hyphen. The hyphen that introduces the prerelease is separate
+from that identifier, so ``1.0.0--`` has the identifier ``-`` and
+``1.0.0-.alpha`` is invalid because its first identifier is empty.
+Build identifiers keep leading zeros, so ``1.0.0+01`` is not the same
+value as ``1.0.0+1``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Final
+
+__all__ = [
+    "Version",
+    "VersionError",
+    "compare_precedence",
+    "parse_version",
+]
+
+
+class VersionError(ValueError):
+    """A version string or component is not valid SemVer."""
+
+
+_DIGITS: Final = frozenset("0123456789")
+_LETTERS: Final = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+_IDENT_CHARS: Final = _DIGITS | _LETTERS | frozenset("-")
+_NONDIGITS: Final = _LETTERS | frozenset("-")
+
+
+@dataclass(frozen=True, slots=True, order=False)
+class Version:
+    """One Semantic Versioning 2.0.0 version.
+
+    ``prerelease`` is empty for a normal version. Numeric prerelease
+    identifiers are ``int`` values. Identifiers that contain a letter
+    or hyphen are ``str`` values. ``build`` identifiers are always
+    strings, so leading zeros are preserved.
+
+    A list passed for ``prerelease`` or ``build`` is copied to a
+    tuple. A numeric prerelease identifier written as a string, such
+    as ``"1"``, is stored as an ``int``.
+
+    Attributes:
+        major: Non-negative major number.
+        minor: Non-negative minor number.
+        patch: Non-negative patch number.
+        prerelease: Prerelease identifiers. Empty for a normal version.
+        build: Build identifiers. Empty when the version has no build.
+    """
+
+    major: int
+    minor: int
+    patch: int
+    prerelease: tuple[int | str, ...] = ()
+    build: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        major = _require_count(self.major, "major")
+        minor = _require_count(self.minor, "minor")
+        patch = _require_count(self.patch, "patch")
+        prerelease = tuple(
+            _normalize_prerelease_item(item)
+            for item in _as_sequence(self.prerelease, "prerelease")
+        )
+        build = tuple(
+            _normalize_build_item(item) for item in _as_sequence(self.build, "build")
+        )
+        object.__setattr__(self, "major", major)
+        object.__setattr__(self, "minor", minor)
+        object.__setattr__(self, "patch", patch)
+        object.__setattr__(self, "prerelease", prerelease)
+        object.__setattr__(self, "build", build)
+
+    def __str__(self) -> str:
+        """Return the canonical SemVer text for this version."""
+        text = f"{self.major}.{self.minor}.{self.patch}"
+        if self.prerelease:
+            text += "-" + ".".join(str(part) for part in self.prerelease)
+        if self.build:
+            text += "+" + ".".join(self.build)
+        return text
+
+
+def parse_version(value: str) -> Version:
+    """Return the SemVer version described by ``value``.
+
+    Args:
+        value: An exact Semantic Versioning 2.0.0 string. Leading and
+            trailing whitespace is not ignored.
+
+    Returns:
+        The parsed version. Its text form is canonical, so a numeric
+        identifier has no leading zero and build text is unchanged.
+
+    Raises:
+        TypeError: ``value`` is not a string.
+        VersionError: ``value`` is empty or is not valid SemVer.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"version must be a string, got {type(value).__name__}")
+    if value == "":
+        raise VersionError("version is empty")
+
+    index = 0
+    major, index = _read_numeric(value, index)
+    index = _require_dot(value, index)
+    minor, index = _read_numeric(value, index)
+    index = _require_dot(value, index)
+    patch, index = _read_numeric(value, index)
+
+    prerelease: tuple[int | str, ...] = ()
+    build: tuple[str, ...] = ()
+    if index < len(value) and value[index] == "-":
+        index += 1
+        prerelease, index = _read_prerelease(value, index)
+    if index < len(value) and value[index] == "+":
+        index += 1
+        build, index = _read_build(value, index)
+    if index != len(value):
+        raise _invalid(value)
+    return Version(major, minor, patch, prerelease, build)
+
+
+def compare_precedence(left: Version, right: Version) -> int:
+    """Compare ``left`` and ``right`` by SemVer precedence.
+
+    Major, minor, and patch are compared numerically. A prerelease
+    version precedes the normal version with the same core. Prerelease
+    identifiers are then compared from left to right: numeric
+    identifiers numerically, alphanumeric identifiers by ASCII code
+    point, and any numeric identifier before any alphanumeric one.
+    If one prerelease sequence is a prefix of the other, the shorter
+    one precedes. Build metadata is ignored.
+
+    Args:
+        left: A :class:`Version`.
+        right: A :class:`Version`.
+
+    Returns:
+        ``-1`` when ``left`` precedes ``right``, ``1`` when ``right``
+        precedes ``left``, and ``0`` when neither precedes the other.
+
+    Raises:
+        TypeError: Either argument is not a :class:`Version`.
+    """
+    if not isinstance(left, Version) or not isinstance(right, Version):
+        raise TypeError("precedence can only compare Version values")
+    left_key = _precedence_key(left)
+    right_key = _precedence_key(right)
+    if left_key < right_key:
+        return -1
+    if left_key > right_key:
+        return 1
+    return 0
+
+
+def _precedence_key(version: Version) -> tuple[object, ...]:
+    """Return a tuple ordered by SemVer precedence.
+
+    A normal version ranks after every prerelease with the same core.
+    Numeric prerelease identifiers rank before alphanumeric ones.
+    Python compares a shorter tuple as smaller when it is a prefix, which
+    matches the SemVer rule for a longer prerelease sequence.
+    """
+    identifiers = tuple(
+        (0, part) if isinstance(part, int) else (1, part) for part in version.prerelease
+    )
+    # 0 sorts a prerelease before 1, the normal version with the same core.
+    release_rank = 0 if version.prerelease else 1
+    return (version.major, version.minor, version.patch, release_rank, identifiers)
+
+
+def _require_count(value: object, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{label} must be an int, got {type(value).__name__}")
+    if value < 0:
+        raise VersionError(f"{label} must be non-negative")
+    return value
+
+
+def _as_sequence(value: object, label: str) -> tuple[object, ...]:
+    if isinstance(value, tuple):
+        return value
+    if isinstance(value, list):
+        return tuple(value)
+    raise TypeError(f"{label} must be a tuple or list, got {type(value).__name__}")
+
+
+def _normalize_prerelease_item(item: object) -> int | str:
+    if isinstance(item, bool) or not isinstance(item, (int, str)):
+        raise TypeError(
+            "prerelease identifier must be an int or str, "
+            f"got {type(item).__name__}"
+        )
+    if isinstance(item, int):
+        if item < 0:
+            raise VersionError("prerelease number must be non-negative")
+        return item
+    if _is_numeric_identifier(item):
+        return int(item)
+    if _is_alphanumeric_identifier(item):
+        return item
+    raise VersionError(f"invalid prerelease identifier: {item!r}")
+
+
+def _normalize_build_item(item: object) -> str:
+    if isinstance(item, bool) or not isinstance(item, str):
+        raise TypeError(f"build identifier must be a str, got {type(item).__name__}")
+    if not _is_build_identifier(item):
+        raise VersionError(f"invalid build identifier: {item!r}")
+    return item
+
+
+def _is_numeric_identifier(token: str) -> bool:
+    """Return True for ``0`` or a digit string with no leading zero."""
+    if not token or any(char not in _DIGITS for char in token):
+        return False
+    return token == "0" or token[0] != "0"
+
+
+def _is_alphanumeric_identifier(token: str) -> bool:
+    """Return True for a non-empty ASCII identifier that is not numeric."""
+    if not token or any(char not in _IDENT_CHARS for char in token):
+        return False
+    return any(char in _NONDIGITS for char in token)
+
+
+def _is_build_identifier(token: str) -> bool:
+    return bool(token) and all(char in _IDENT_CHARS for char in token)
+
+
+def _invalid(value: str) -> VersionError:
+    return VersionError(f"invalid version: {value!r}")
+
+
+def _read_numeric(text: str, index: int) -> tuple[int, int]:
+    if index >= len(text) or text[index] not in _DIGITS:
+        raise _invalid(text)
+    if text[index] == "0":
+        return 0, index + 1
+    start = index
+    length = len(text)
+    while index < length and text[index] in _DIGITS:
+        index += 1
+    return int(text[start:index]), index
+
+
+def _require_dot(text: str, index: int) -> int:
+    if index >= len(text) or text[index] != ".":
+        raise _invalid(text)
+    return index + 1
+
+
+def _read_identifier(text: str, index: int) -> tuple[str, int]:
+    start = index
+    length = len(text)
+    while index < length and text[index] in _IDENT_CHARS:
+        index += 1
+    if index == start:
+        raise _invalid(text)
+    return text[start:index], index
+
+
+def _read_prerelease(text: str, index: int) -> tuple[tuple[int | str, ...], int]:
+    items: list[int | str] = []
+    token, index = _read_identifier(text, index)
+    items.append(_classify_prerelease(token, text))
+    while index < len(text) and text[index] == ".":
+        index += 1
+        token, index = _read_identifier(text, index)
+        items.append(_classify_prerelease(token, text))
+    return tuple(items), index
+
+
+def _read_build(text: str, index: int) -> tuple[tuple[str, ...], int]:
+    items: list[str] = []
+    token, index = _read_identifier(text, index)
+    items.append(token)
+    while index < len(text) and text[index] == ".":
+        index += 1
+        token, index = _read_identifier(text, index)
+        items.append(token)
+    return tuple(items), index
+
+
+def _classify_prerelease(token: str, original: str) -> int | str:
+    if _is_numeric_identifier(token):
+        return int(token)
+    if _is_alphanumeric_identifier(token):
+        return token
+    raise _invalid(original)
