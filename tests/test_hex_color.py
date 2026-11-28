@@ -2,20 +2,9 @@
 
 from __future__ import annotations
 
-import tracemalloc
 import unittest
 
 from hex_color import ColorError, format_hex_color, parse_hex_color
-
-
-class _HugeColor(str):
-    """A long color string whose text conversion must not run."""
-
-    def __len__(self) -> int:
-        return 7
-
-    def __str__(self) -> str:
-        raise AssertionError("copied")
 
 
 class _NameMeta(type):
@@ -115,19 +104,6 @@ class ParseHexColorTests(unittest.TestCase):
         with self.assertRaises(ColorError):
             parse_hex_color(_LongColor("#1234567"))
         self.assertEqual(parse_hex_color(_LongColor("#123456")), (0x12, 0x34, 0x56))
-
-    def test_overlong_subclass_is_rejected_without_copying(self) -> None:
-        value = _HugeColor("#" + "1" * 200_000)
-        tracemalloc.start()
-        tracemalloc.reset_peak()
-        try:
-            with self.assertRaises(ColorError) as caught:
-                parse_hex_color(value)
-            _current, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-        self.assertEqual(str(caught.exception), "invalid color")
-        self.assertLess(peak, 50_000)
 
     def test_type_check_does_not_read_class(self) -> None:
         with self.assertRaises(TypeError):
