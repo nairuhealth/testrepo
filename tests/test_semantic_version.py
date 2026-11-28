@@ -76,6 +76,14 @@ class ParseVersionTests(unittest.TestCase):
             compare_precedence(pre_high, parse_version("1.0.0")),
             -1,
         )
+        self.assertIn(f"major={larger}", repr(high))
+        self.assertIn(f"prerelease=({larger},)", repr(pre_high))
+        wide = parse_version(f"1.{larger}.{smaller}")
+        self.assertEqual(str(wide), f"1.{larger}.{smaller}")
+        self.assertIn(f"minor={larger}", repr(wide))
+        self.assertIn(f"patch={smaller}", repr(wide))
+        self.assertIn(larger, "%r" % (high,))
+        self.assertIn(larger, "%r" % (pre_high,))
 
     def test_a_long_leading_zero_is_invalid_not_a_conversion_error(self) -> None:
         limit = sys.get_int_max_str_digits()
@@ -102,6 +110,15 @@ class ParseVersionTests(unittest.TestCase):
         self.assertNotEqual(parsed, parse_version("1.2.3+sha.01"))
         self.assertNotEqual(parsed, parse_version("1.2.3+SHA.1"))
 
+    def test_repr_matches_the_constructor_form(self) -> None:
+        version = parse_version("1.2.3-alpha.1+build.01")
+        self.assertEqual(
+            repr(version),
+            "Version(major=1, minor=2, patch=3, "
+            "prerelease=('alpha', 1), build=('build', '01'))",
+        )
+        self.assertEqual(repr(parse_version("1.0.0--")), "Version(major=1, minor=0, patch=0, prerelease=('-',), build=())")
+
     def test_string_prerelease_number_is_stored_as_int(self) -> None:
         version = Version(1, 0, 0, prerelease=["alpha", "1", "0"])
         self.assertEqual(version.prerelease, ("alpha", 1, 0))
@@ -115,6 +132,8 @@ class ParseVersionTests(unittest.TestCase):
         build.append("later")
         self.assertEqual(version.prerelease, ("alpha", 1))
         self.assertEqual(version.build, ("build", "01"))
+        self.assertIsInstance(version.prerelease, tuple)
+        self.assertIsInstance(version.build, tuple)
 
     def test_rejects_empty_partial_and_non_semver_text(self) -> None:
         rejected = (
@@ -178,11 +197,11 @@ class ParseVersionTests(unittest.TestCase):
 class VersionConstructorTests(unittest.TestCase):
     def test_rejects_booleans_and_negative_counts(self) -> None:
         with self.assertRaises(TypeError):
-            Version(True, 0, 0)  # type: ignore[arg-type]
+            Version(True, 0, 0)
         with self.assertRaises(TypeError):
-            Version(0, False, 0)  # type: ignore[arg-type]
+            Version(0, False, 0)
         with self.assertRaises(TypeError):
-            Version(0, 0, True)  # type: ignore[arg-type]
+            Version(0, 0, True)
         for args in ((-1, 0, 0), (0, -1, 0), (0, 0, -1)):
             with self.subTest(args=args):
                 with self.assertRaises(VersionError):
@@ -206,7 +225,7 @@ class VersionConstructorTests(unittest.TestCase):
         for kwargs in invalid:
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises((TypeError, VersionError)):
-                    Version(1, 0, 0, **kwargs)  # type: ignore[arg-type]
+                    Version(1, 0, 0, **kwargs)
 
     def test_negative_prerelease_number_names_the_problem(self) -> None:
         with self.assertRaisesRegex(VersionError, "non-negative"):

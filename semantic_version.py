@@ -57,9 +57,14 @@ class Version:
     or hyphen are ``str`` values. ``build`` identifiers are always
     strings, so leading zeros are preserved.
 
-    A list passed for ``prerelease`` or ``build`` is copied to a
-    tuple. A numeric prerelease identifier written as a string, such
-    as ``"1"``, is stored as an ``int``.
+    The constructor accepts a tuple or a list for ``prerelease`` and
+    ``build``. Both attributes are stored as tuples. A numeric
+    prerelease identifier written as a string, such as ``"1"``, is
+    stored as an ``int``.
+
+    ``str`` and ``repr`` format every integer with the chunked decimal
+    conversion, including a major, minor, patch, or numeric prerelease
+    identifier that is longer than Python's decimal digit limit.
 
     Attributes:
         major: Non-negative major number.
@@ -75,22 +80,45 @@ class Version:
     prerelease: tuple[int | str, ...] = ()
     build: tuple[str, ...] = ()
 
-    def __post_init__(self) -> None:
-        major = _require_count(self.major, "major")
-        minor = _require_count(self.minor, "minor")
-        patch = _require_count(self.patch, "patch")
-        prerelease = tuple(
+    def __init__(
+        self,
+        major: int,
+        minor: int,
+        patch: int,
+        prerelease: tuple[int | str, ...] | list[int | str] | list[str] | list[int] = (),
+        build: tuple[str, ...] | list[str] = (),
+    ) -> None:
+        checked_major = _require_count(major, "major")
+        checked_minor = _require_count(minor, "minor")
+        checked_patch = _require_count(patch, "patch")
+        checked_prerelease = tuple(
             _normalize_prerelease_item(item)
-            for item in _as_sequence(self.prerelease, "prerelease")
+            for item in _as_sequence(prerelease, "prerelease")
         )
-        build = tuple(
-            _normalize_build_item(item) for item in _as_sequence(self.build, "build")
+        checked_build = tuple(
+            _normalize_build_item(item) for item in _as_sequence(build, "build")
         )
-        object.__setattr__(self, "major", major)
-        object.__setattr__(self, "minor", minor)
-        object.__setattr__(self, "patch", patch)
-        object.__setattr__(self, "prerelease", prerelease)
-        object.__setattr__(self, "build", build)
+        object.__setattr__(self, "major", checked_major)
+        object.__setattr__(self, "minor", checked_minor)
+        object.__setattr__(self, "patch", checked_patch)
+        object.__setattr__(self, "prerelease", checked_prerelease)
+        object.__setattr__(self, "build", checked_build)
+
+    def __repr__(self) -> str:
+        """Return a constructor-style representation.
+
+        Integers are rendered with :func:`_decimal_from_int` so a long
+        numeric identifier does not raise ``ValueError`` from
+        ``repr(version)``, ``%r``, or an assertion diff.
+        """
+        return (
+            "Version("
+            f"major={_decimal_from_int(self.major)}, "
+            f"minor={_decimal_from_int(self.minor)}, "
+            f"patch={_decimal_from_int(self.patch)}, "
+            f"prerelease={_format_sequence(self.prerelease)}, "
+            f"build={_format_sequence(self.build)})"
+        )
 
     def __str__(self) -> str:
         """Return the canonical SemVer text for this version."""
@@ -254,6 +282,18 @@ def _is_alphanumeric_identifier(token: str) -> bool:
 
 def _is_build_identifier(token: str) -> bool:
     return bool(token) and all(char in _IDENT_CHARS for char in token)
+
+
+def _format_sequence(items: tuple[int | str, ...] | tuple[str, ...]) -> str:
+    """Return a tuple literal that does not convert long integers at once."""
+    if not items:
+        return "()"
+    rendered = [
+        _decimal_from_int(item) if isinstance(item, int) else repr(item) for item in items
+    ]
+    if len(rendered) == 1:
+        return f"({rendered[0]},)"
+    return f"({', '.join(rendered)})"
 
 
 def _invalid(value: str) -> VersionError:
