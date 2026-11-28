@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tracemalloc
 import unittest
 
 from hex_color import ColorError, format_hex_color, parse_hex_color
@@ -15,6 +16,19 @@ class _HugeColor(str):
 
     def __str__(self) -> str:
         raise AssertionError("copied")
+
+
+class _NameMeta(type):
+    """Raises when the class name is read."""
+
+    def __getattribute__(cls, name: str) -> object:
+        if name == "__name__":
+            raise RuntimeError("name was read")
+        return super().__getattribute__(name)
+
+
+class _NamedOdd(metaclass=_NameMeta):
+    """A non-string whose type name cannot be read."""
 
 
 class _ClassTrap:
@@ -103,13 +117,27 @@ class ParseHexColorTests(unittest.TestCase):
         self.assertEqual(parse_hex_color(_LongColor("#123456")), (0x12, 0x34, 0x56))
 
     def test_overlong_subclass_is_rejected_without_copying(self) -> None:
-        with self.assertRaises(ColorError) as caught:
-            parse_hex_color(_HugeColor("#" + "1" * 20))
+        value = _HugeColor("#" + "1" * 200_000)
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        try:
+            with self.assertRaises(ColorError) as caught:
+                parse_hex_color(value)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
         self.assertEqual(str(caught.exception), "invalid color")
+        self.assertLess(peak, 50_000)
 
     def test_type_check_does_not_read_class(self) -> None:
         with self.assertRaises(TypeError):
             parse_hex_color(_ClassTrap())  # type: ignore[arg-type]
+
+    def test_type_error_does_not_read_the_type_name(self) -> None:
+        with self.assertRaises(TypeError):
+            parse_hex_color(_NamedOdd())  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            format_hex_color(_NamedOdd(), 0, 0)  # type: ignore[arg-type]
 
     def test_overlong_text_is_rejected_without_echoing_it(self) -> None:
         text = "#" + "1" * 10000

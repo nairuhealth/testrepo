@@ -51,7 +51,7 @@ def parse_hex_color(value: str) -> tuple[int, int, int]:
         ColorError: ``value`` is not a ``#RRGGBB`` color.
     """
     if not issubclass(type(value), str):
-        raise TypeError(f"color must be a string, got {type(value).__name__}")
+        raise TypeError("color must be a string")
     if str.__len__(value) > 7:
         raise ColorError("invalid color")
     text = value if type(value) is str else str.__str__(value)
@@ -89,7 +89,7 @@ def format_hex_color(red: int, green: int, blue: int) -> str:
 
 def _channel(value: object, label: str) -> int:
     if type(value) is not int:
-        raise TypeError(f"{label} must be an int, got {type(value).__name__}")
+        raise TypeError(f"{label} must be an int")
     if value < 0 or value > 255:
         raise ColorError(f"{label} must be from 0 through 255")
     return value
