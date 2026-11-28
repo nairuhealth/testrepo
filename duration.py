@@ -7,18 +7,29 @@ string that uses the largest units possible. :func:`to_timedelta`
 returns the same span as a :class:`datetime.timedelta`.
 
 Units are milliseconds (``ms``), seconds (``s``), minutes (``m``),
-hours (``h``), days (``d``), and weeks (``w``). Names are
+hours (``h``), days (``d``), and weeks (``w``). Names are ASCII and
 case-insensitive. Segments may appear in any order and are summed,
-so ``1h1h`` is two hours. Whitespace around the text and between a
-number and its unit is ignored.
+so ``1h1h`` is two hours.
+
+Whitespace may appear before the value, after the value, between
+segments, and between a number and its unit. A whitespace character
+is any character for which ``str.isspace()`` is true, the same set
+``str.strip()`` removes. That includes ASCII whitespace and Unicode
+spaces such as U+00A0 NO-BREAK SPACE. The same rule is used in every
+position. Whitespace inside a number or a unit name is rejected, so
+``1 0s`` and ``1m s`` are invalid. ``1 ms`` is one millisecond.
+
+Digits are the ASCII characters ``0`` through ``9``. Fullwidth
+digits, fullwidth letters, and other non-whitespace Unicode
+characters are rejected.
 
 The largest accepted span is 1000 years of 366 days. Inputs longer
-than 128 characters are rejected.
+than 128 characters are rejected. Length is ``len(value)`` and is
+checked before whitespace is removed.
 """
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
 from typing import Final
 
@@ -56,11 +67,11 @@ _UNITS: Final[dict[str, int]] = {
     "w": _WEEK,
 }
 
-# Longest unit name first so "ms" is not read as minutes plus a leftover.
-_TOKEN: Final = re.compile(
-    r"(\d+)\s*(ms|s|m|h|d|w)",
-    re.IGNORECASE | re.ASCII,
-)
+_ASCII_DIGITS: Final = frozenset("0123456789")
+# "ms" is one unit, so it is recognized before a lone "m".
+_MILLISECOND_LEAD: Final = frozenset("mM")
+_MILLISECOND_TAIL: Final = frozenset("sS")
+_UNIT_LETTERS: Final = frozenset("sSmMhHdDwW")
 
 _FORMAT_UNITS: Final[tuple[tuple[str, int], ...]] = (
     ("w", _WEEK),
@@ -77,45 +88,78 @@ def parse_duration(value: str) -> int:
 
     Args:
         value: A duration such as ``"1h30m15s"`` or ``"250ms"``.
+            Whitespace recognized by ``str.isspace()``, including
+            U+00A0 NO-BREAK SPACE, is ignored around the value,
+            between segments, and between a number and its unit.
 
     Returns:
         The span in milliseconds. Every all-zero input returns ``0``.
 
     Raises:
         TypeError: ``value`` is not a string.
-        DurationError: ``value`` is empty, too long, malformed, or
-            larger than the supported range.
+        DurationError: ``value`` is empty, longer than 128 characters,
+            malformed, or larger than the supported range.
     """
     if not isinstance(value, str):
         raise TypeError(f"duration must be a string, got {type(value).__name__}")
     if len(value) > _MAX_INPUT_LENGTH:
-        raise DurationError("duration exceeds the supported range")
+        raise DurationError(
+            f"duration is longer than {_MAX_INPUT_LENGTH} characters"
+        )
 
     text = value.strip()
     if not text:
         raise DurationError("duration is empty")
 
     total = 0
-    position = 0
+    index = 0
     length = len(text)
-    while position < length:
-        while position < length and text[position].isspace():
-            position += 1
-        if position == length:
+    while index < length:
+        index = _skip_whitespace(text, index)
+        if index == length:
             break
-        match = _TOKEN.match(text, position)
-        if match is None:
+        start = index
+        while index < length and text[index] in _ASCII_DIGITS:
+            index += 1
+        if index == start:
             raise DurationError(f"invalid duration: {value!r}")
-        digits = match.group(1)
+        digits = text[start:index]
+        index = _skip_whitespace(text, index)
+        unit, index = _take_unit(text, index, value)
         significant = digits.lstrip("0") or "0"
         if len(significant) > _MAX_COEFFICIENT_DIGITS:
             raise DurationError("duration exceeds the supported range")
-        increment = int(digits) * _UNITS[match.group(2).lower()]
+        increment = int(digits) * _UNITS[unit]
         if total > _MAX_MILLISECONDS - increment:
             raise DurationError("duration exceeds the supported range")
         total += increment
-        position = match.end()
     return total
+
+
+def _skip_whitespace(text: str, index: int) -> int:
+    """Advance past characters for which ``str.isspace()`` is true."""
+    length = len(text)
+    while index < length and text[index].isspace():
+        index += 1
+    return index
+
+
+def _take_unit(text: str, index: int, value: str) -> tuple[str, int]:
+    """Return the unit at ``index`` and the index after it.
+
+    ``ms`` is taken before ``m`` so a millisecond is not read as a
+    minute followed by a stray ``s``.
+    """
+    length = len(text)
+    if (
+        index + 1 < length
+        and text[index] in _MILLISECOND_LEAD
+        and text[index + 1] in _MILLISECOND_TAIL
+    ):
+        return "ms", index + 2
+    if index < length and text[index] in _UNIT_LETTERS:
+        return text[index].lower(), index + 1
+    raise DurationError(f"invalid duration: {value!r}")
 
 
 def format_duration(milliseconds: int) -> str:

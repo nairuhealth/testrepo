@@ -89,19 +89,87 @@ class ParseDurationTests(unittest.TestCase):
                     parse_duration(value)  # type: ignore[arg-type]
 
     def test_rejects_values_past_the_maximum(self) -> None:
-        with self.assertRaises(DurationError):
+        with self.assertRaisesRegex(DurationError, "supported range"):
             parse_duration("366001d")
-        with self.assertRaises(DurationError):
+        with self.assertRaisesRegex(DurationError, "supported range"):
             parse_duration("366000d1ms")
 
     def test_rejects_an_overlong_coefficient(self) -> None:
-        with self.assertRaises(DurationError):
+        with self.assertRaisesRegex(DurationError, "supported range"):
             parse_duration("1" + "0" * 15 + "ms")
+        with self.assertRaisesRegex(DurationError, "invalid"):
+            parse_duration("1" + "0" * 15 + "x")
 
     def test_rejects_input_longer_than_128_characters(self) -> None:
         self.assertEqual(parse_duration("1s" + " " * 126), _SECOND)
-        with self.assertRaises(DurationError):
+        with self.assertRaisesRegex(DurationError, "128"):
             parse_duration("1s" + " " * 127)
+        with self.assertRaisesRegex(DurationError, "128"):
+            parse_duration("1s" + "\u00a0" * 127)
+
+    def test_unicode_whitespace_matches_ascii_whitespace(self) -> None:
+        expected = parse_duration("1h30m15s250ms")
+        spaces = (
+            " ",
+            "\t",
+            "\n",
+            "\r",
+            "\f",
+            "\v",
+            "\u00a0",  # no-break space
+            "\u0085",  # next line
+            "\u1680",  # ogham space mark
+            "\u2000",  # en quad
+            "\u2003",  # em space
+            "\u2009",  # thin space
+            "\u2028",  # line separator
+            "\u2029",  # paragraph separator
+            "\u202f",  # narrow no-break space
+            "\u205f",  # medium mathematical space
+            "\u3000",  # ideographic space
+        )
+        for space in spaces:
+            padded = f"{space}1{space}h{space}30{space}m{space}15{space}s{space}250{space}ms{space}"
+            with self.subTest(space=hex(ord(space))):
+                self.assertEqual(parse_duration(padded), expected)
+                self.assertEqual(parse_duration(f"1{space}ms"), 1)
+                self.assertEqual(parse_duration(f"2{space}h"), 2 * _HOUR)
+
+    def test_unicode_whitespace_only_is_empty(self) -> None:
+        for text in ("", "   ", "\u00a0", "\u00a0 \t\u3000", "\u2028\u2029"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(DurationError, "empty"):
+                    parse_duration(text)
+
+    def test_rejects_whitespace_inside_a_number_or_unit(self) -> None:
+        for text in ("1 0s", "1\u00a00s", "1m s", "1m\u00a0s", "1\u00a0m\u00a0s"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(DurationError, "invalid"):
+                    parse_duration(text)
+
+    def test_rejects_nonspacing_and_non_ascii_lookalikes(self) -> None:
+        rejected = (
+            "1\u200bs",  # zero-width space
+            "1\u200cs",  # zero-width non-joiner
+            "1\u200ds",  # zero-width joiner
+            "1\ufeffs",  # byte order mark
+            "1\u2060s",  # word joiner
+            "1\ud800s",  # lone surrogate
+            "1\u00a0ｓ",  # no-break space then fullwidth s
+            "１\u00a0s",  # fullwidth digit
+            "1😀s",
+            "1h\u200b30m",
+        )
+        for text in rejected:
+            with self.subTest(text=text):
+                with self.assertRaises(DurationError):
+                    parse_duration(text)
+
+    def test_millisecond_unit_stays_intact_around_whitespace(self) -> None:
+        self.assertEqual(parse_duration("1 Ms"), 1)
+        self.assertEqual(parse_duration("1 mS"), 1)
+        self.assertEqual(parse_duration("1\u00a0MS"), 1)
+        self.assertEqual(parse_duration("1\u3000ms"), 1)
 
 
 class FormatDurationTests(unittest.TestCase):
