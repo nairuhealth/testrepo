@@ -2,9 +2,13 @@
 
 A port is an integer from 0 through 65535. :func:`parse_port` accepts
 the canonical decimal text of one of those integers: ``0``, or one to
-five ASCII digits that do not start with ``0``. Nothing is stripped or
-ignored. :func:`format_port` writes that same text from a plain
-``int``. ``bool`` and every other ``int`` subclass are rejected.
+five ASCII digits that do not start with ``0``. A ``str`` subclass is
+copied to a plain ``str`` first, so a custom length or integer
+conversion cannot change the result. Nothing is stripped or ignored.
+Text longer than five characters raises ``PortError`` with the
+message ``invalid port`` and is not included in the error.
+:func:`format_port` writes that same text from a plain ``int``.
+``bool`` and every other ``int`` subclass are rejected.
 """
 
 from __future__ import annotations
@@ -42,14 +46,16 @@ def parse_port(value: str) -> int:
     """
     if not isinstance(value, str):
         raise TypeError(f"port must be a string, got {type(value).__name__}")
+    text = value if type(value) is str else str.__str__(value)
+    if len(text) > 5:
+        raise PortError("invalid port")
     if (
-        not value
-        or len(value) > 5
-        or any(char not in _DIGITS for char in value)
-        or (len(value) > 1 and value[0] == "0")
+        not text
+        or any(char not in _DIGITS for char in text)
+        or (len(text) > 1 and text[0] == "0")
     ):
-        raise PortError(f"invalid port: {value!r}")
-    number = int(value)
+        raise PortError(f"invalid port: {text!r}")
+    number = int(text)
     if number > _MAX_PORT:
         raise PortError("port must be from 0 through 65535")
     return number

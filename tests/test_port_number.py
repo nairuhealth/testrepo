@@ -7,6 +7,16 @@ import unittest
 from port_number import PortError, format_port, parse_port
 
 
+class _LyingPort(str):
+    """Hides its real length and integer value."""
+
+    def __len__(self) -> int:
+        return 1
+
+    def __int__(self) -> int:
+        return -5
+
+
 class _CountedInt(int):
     """An int subclass whose text form is not its numeric value."""
 
@@ -79,6 +89,22 @@ class ParsePortTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaisesRegex(PortError, "invalid port"):
                     parse_port(text)
+
+    def test_string_subclass_uses_its_real_digits(self) -> None:
+        self.assertEqual(parse_port(_LyingPort("80")), 80)
+        self.assertIs(type(parse_port(_LyingPort("80"))), int)
+        with self.assertRaises(PortError) as caught:
+            parse_port(_LyingPort("1" * 20))
+        self.assertEqual(str(caught.exception), "invalid port")
+
+    def test_overlong_text_uses_a_fixed_message(self) -> None:
+        text = "1" * 10000
+        with self.assertRaises(PortError) as caught:
+            parse_port(text)
+        message = str(caught.exception)
+        self.assertEqual(message, "invalid port")
+        self.assertNotIn("1111", message)
+        self.assertLessEqual(len(message), len("invalid port"))
 
     def test_rejects_non_strings(self) -> None:
         for value in (None, 80, b"80", 80.0):
