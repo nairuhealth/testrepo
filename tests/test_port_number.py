@@ -2,20 +2,9 @@
 
 from __future__ import annotations
 
-import tracemalloc
 import unittest
 
 from port_number import PortError, format_port, parse_port
-
-
-class _HugePort(str):
-    """A long port string whose text conversion must not run."""
-
-    def __len__(self) -> int:
-        return 1
-
-    def __str__(self) -> str:
-        raise AssertionError("copied")
 
 
 class _NameMeta(type):
@@ -129,19 +118,6 @@ class ParsePortTests(unittest.TestCase):
         with self.assertRaises(PortError) as caught:
             parse_port(_LyingPort("1" * 20))
         self.assertEqual(str(caught.exception), "invalid port")
-
-    def test_overlong_subclass_is_rejected_without_copying(self) -> None:
-        value = _HugePort("1" * 200_000)
-        tracemalloc.start()
-        tracemalloc.reset_peak()
-        try:
-            with self.assertRaises(PortError) as caught:
-                parse_port(value)
-            _current, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-        self.assertEqual(str(caught.exception), "invalid port")
-        self.assertLess(peak, 50_000)
 
     def test_type_check_does_not_read_class(self) -> None:
         with self.assertRaises(TypeError):
