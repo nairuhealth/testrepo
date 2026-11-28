@@ -1,0 +1,75 @@
+"""Parse and format TCP and UDP port numbers.
+
+A port is an integer from 0 through 65535. :func:`parse_port` accepts
+the canonical decimal text of one of those integers: ``0``, or one to
+five ASCII digits that do not start with ``0``. Nothing is stripped or
+ignored. :func:`format_port` writes that same text from a plain
+``int``. ``bool`` and every other ``int`` subclass are rejected.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+__all__ = [
+    "PortError",
+    "format_port",
+    "parse_port",
+]
+
+_DIGITS: Final = frozenset("0123456789")
+_MAX_PORT: Final = 65535
+
+
+class PortError(ValueError):
+    """A port string or integer is not valid."""
+
+
+def parse_port(value: str) -> int:
+    """Return the port described by ``value``.
+
+    Args:
+        value: ``"0"`` or a decimal numeral from ``"1"`` through
+            ``"65535"`` with no leading zero. The text is not trimmed.
+
+    Returns:
+        A plain ``int`` from 0 through 65535.
+
+    Raises:
+        TypeError: ``value`` is not a string.
+        PortError: ``value`` is not canonical decimal text, or its
+            value is greater than 65535.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"port must be a string, got {type(value).__name__}")
+    if (
+        not value
+        or len(value) > 5
+        or any(char not in _DIGITS for char in value)
+        or (len(value) > 1 and value[0] == "0")
+    ):
+        raise PortError(f"invalid port: {value!r}")
+    number = int(value)
+    if number > _MAX_PORT:
+        raise PortError("port must be from 0 through 65535")
+    return number
+
+
+def format_port(port: int) -> str:
+    """Return the canonical decimal text of ``port``.
+
+    Args:
+        port: A plain ``int`` from 0 through 65535.
+
+    Returns:
+        ``"0"`` or the decimal digits with no leading zero.
+
+    Raises:
+        TypeError: ``port`` is not a plain ``int``.
+        PortError: ``port`` is outside 0 through 65535.
+    """
+    if type(port) is not int:
+        raise TypeError(f"port must be an int, got {type(port).__name__}")
+    if port < 0 or port > _MAX_PORT:
+        raise PortError("port must be from 0 through 65535")
+    return str(port)
