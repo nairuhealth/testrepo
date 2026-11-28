@@ -2,12 +2,14 @@
 
 :func:`parse_hex_color` accepts exactly seven characters: ``#`` and
 six ASCII hexadecimal digits. The digits are ``0`` through ``9``,
-``a`` through ``f``, and ``A`` through ``F``. A ``str`` subclass is
-copied to a plain ``str`` first, so a custom length or indexing
-method cannot hide characters. Nothing is stripped or ignored, so a
-space, a non-breaking space, or a short form such as ``#RGB`` is
-rejected. Text longer than seven characters raises ``ColorError``
-with the message ``invalid color`` and is not included in the error.
+``a`` through ``f``, and ``A`` through ``F``. The length is read
+from the string data, not from a custom ``__len__``. A ``str``
+subclass is copied to a plain ``str`` only when that length is seven
+characters or fewer, so a custom length or indexing method cannot
+hide characters. Nothing is stripped or ignored, so a space, a
+non-breaking space, or a short form such as ``#RGB`` is rejected.
+Longer text raises ``ColorError`` with the message ``invalid color``
+and is not copied into the error.
 The result is three plain ``int`` values in red, green, blue order,
 each from 0 through 255.
 
@@ -48,11 +50,11 @@ def parse_hex_color(value: str) -> tuple[int, int, int]:
         TypeError: ``value`` is not a string.
         ColorError: ``value`` is not a ``#RRGGBB`` color.
     """
-    if not isinstance(value, str):
+    if not issubclass(type(value), str):
         raise TypeError(f"color must be a string, got {type(value).__name__}")
-    text = value if type(value) is str else str.__str__(value)
-    if len(text) > 7:
+    if str.__len__(value) > 7:
         raise ColorError("invalid color")
+    text = value if type(value) is str else str.__str__(value)
     if len(text) != 7 or text[0] != "#" or any(char not in _HEX for char in text[1:]):
         raise ColorError(f"invalid color: {text!r}")
     return (

@@ -7,6 +7,25 @@ import unittest
 from hex_color import ColorError, format_hex_color, parse_hex_color
 
 
+class _HugeColor(str):
+    """A long color string whose text conversion must not run."""
+
+    def __len__(self) -> int:
+        return 7
+
+    def __str__(self) -> str:
+        raise AssertionError("copied")
+
+
+class _ClassTrap:
+    """Reading ``__class__`` is not part of the type check."""
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "__class__":
+            raise RuntimeError("class was read")
+        return object.__getattribute__(self, name)
+
+
 class _LongColor(str):
     """Reports length 7 while holding eight real characters."""
 
@@ -82,6 +101,15 @@ class ParseHexColorTests(unittest.TestCase):
         with self.assertRaises(ColorError):
             parse_hex_color(_LongColor("#1234567"))
         self.assertEqual(parse_hex_color(_LongColor("#123456")), (0x12, 0x34, 0x56))
+
+    def test_overlong_subclass_is_rejected_without_copying(self) -> None:
+        with self.assertRaises(ColorError) as caught:
+            parse_hex_color(_HugeColor("#" + "1" * 20))
+        self.assertEqual(str(caught.exception), "invalid color")
+
+    def test_type_check_does_not_read_class(self) -> None:
+        with self.assertRaises(TypeError):
+            parse_hex_color(_ClassTrap())  # type: ignore[arg-type]
 
     def test_overlong_text_is_rejected_without_echoing_it(self) -> None:
         text = "#" + "1" * 10000
