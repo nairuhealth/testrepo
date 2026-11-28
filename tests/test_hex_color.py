@@ -1,0 +1,101 @@
+"""Unit tests for #RRGGBB color parsing and formatting."""
+
+from __future__ import annotations
+
+import unittest
+
+from hex_color import ColorError, format_hex_color, parse_hex_color
+
+
+class _CountedInt(int):
+    """An int subclass whose text form is not its numeric value."""
+
+    def __str__(self) -> str:
+        return "nope"
+
+    def __format__(self, spec: str) -> str:
+        return "nope"
+
+
+class ParseHexColorTests(unittest.TestCase):
+    def test_lowercase_and_uppercase_digits(self) -> None:
+        self.assertEqual(parse_hex_color("#000000"), (0, 0, 0))
+        self.assertEqual(parse_hex_color("#ffffff"), (255, 255, 255))
+        self.assertEqual(parse_hex_color("#FFFFFF"), (255, 255, 255))
+        self.assertEqual(parse_hex_color("#0a1B2c"), (10, 27, 44))
+        for channel in parse_hex_color("#0a1B2c"):
+            self.assertIs(type(channel), int)
+
+    def test_each_channel_round_trips(self) -> None:
+        for value in range(256):
+            for channels in ((value, 0, 0), (0, value, 0), (0, 0, value)):
+                text = format_hex_color(*channels)
+                with self.subTest(channels=channels):
+                    self.assertEqual(parse_hex_color(text), channels)
+                    self.assertEqual(parse_hex_color(text.upper()), channels)
+                    self.assertEqual(text, "#" + "".join(f"{part:02x}" for part in channels))
+
+    def test_rejects_other_spellings(self) -> None:
+        rejected = (
+            "",
+            "#",
+            "#fff",
+            "#ffff",
+            "#fffffff",
+            "#ffffffff",
+            "ffffff",
+            "#gg0000",
+            "#00gg00",
+            "#0000gg",
+            "#00GG00",
+            " #ffffff",
+            "#ffffff ",
+            "#ffff ff",
+            "#fff\nfff",
+            "#\u00a0ffffff",
+            "#ffffff\u00a0",
+            "#ff\u200b0000",
+            "#１２3456",
+            "#0a1b2g",
+            "rgb(0, 0, 0)",
+            "#RGB",
+        )
+        for text in rejected:
+            with self.subTest(text=text):
+                with self.assertRaises(ColorError):
+                    parse_hex_color(text)
+
+    def test_rejects_non_strings(self) -> None:
+        for value in (None, 0xFFFFFF, b"#ffffff", 1.0):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError):
+                    parse_hex_color(value)  # type: ignore[arg-type]
+
+
+class FormatHexColorTests(unittest.TestCase):
+    def test_boundaries(self) -> None:
+        self.assertEqual(format_hex_color(0, 0, 0), "#000000")
+        self.assertEqual(format_hex_color(255, 255, 255), "#ffffff")
+        self.assertEqual(format_hex_color(10, 11, 12), "#0a0b0c")
+
+    def test_rejects_out_of_range_channels(self) -> None:
+        for args in ((-1, 0, 0), (0, -1, 0), (0, 0, -1), (256, 0, 0), (0, 256, 0), (0, 0, 256)):
+            with self.subTest(args=args):
+                with self.assertRaisesRegex(ColorError, "0 through 255"):
+                    format_hex_color(*args)
+
+    def test_rejects_bools_and_int_subclasses(self) -> None:
+        for args in ((True, 0, 0), (0, False, 0), (0, 0, True), (_CountedInt(1), 0, 0)):
+            with self.subTest(args=args):
+                with self.assertRaises(TypeError):
+                    format_hex_color(*args)  # type: ignore[arg-type]
+
+    def test_rejects_other_channel_types(self) -> None:
+        for args in ((1.0, 0, 0), ("0", 0, 0), (None, 0, 0)):
+            with self.subTest(args=args):
+                with self.assertRaises(TypeError):
+                    format_hex_color(*args)  # type: ignore[arg-type]
+
+
+if __name__ == "__main__":
+    unittest.main()
